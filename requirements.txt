@@ -1,0 +1,8 @@
+numpy>=2.0
+pandas>=2.2
+scikit-learn>=1.5
+plotly>=6.0
+kaleido>=1.0
+websockets>=13.0
+pytest>=8.0
+# src/generate.py only: Faker==13.12.0

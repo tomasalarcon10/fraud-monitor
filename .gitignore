@@ -1,0 +1,6 @@
+data/sparkov/
+data/sparkov_src/
+data/stream.csv.gz
+__pycache__/
+.pytest_cache/
+node_modules/

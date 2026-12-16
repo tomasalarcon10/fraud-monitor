@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Real-Time Fraud Monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<style>
+  :root { --ink:#1F2430; --muted:#5B6475; --grid:#E3E7EE; --teal:#00798C; --orange:#D9822B; --red:#B3412E; --bg:#F6F7F9; }
+  * { box-sizing:border-box; } body { margin:0; font-family: Calibri, "Segoe UI", Carlito, Arial, sans-serif; color:var(--ink); background:var(--bg); font-size:14px; }
+  header { padding:10px 22px; background:#fff; border-bottom:1px solid var(--grid); display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; } .sub { color:var(--muted); font-size:13px; }
+  .ctl { margin-left:auto; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  select, input, button { font:inherit; padding:4px 8px; border:1px solid var(--grid); border-radius:6px; background:#fff; }
+  button { border-color:var(--teal); color:var(--teal); cursor:pointer; } button.primary { background:var(--teal); color:#fff; }
+  main { display:grid; grid-template-columns: 520px minmax(0,1fr); gap:14px; padding:14px 22px; max-width:1600px; margin:0 auto; }
+  .card { background:#fff; border:1px solid var(--grid); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+  h3 { font-size:15px; margin:0 0 8px; }
+  .kpis { display:grid; grid-template-columns: repeat(5,1fr); gap:8px; } .kpi { border:1px solid var(--grid); border-radius:8px; padding:6px 10px; } .kpi .l { font-size:11.5px; color:var(--muted); } .kpi .v { font-size:18px; font-weight:700; }
+  table { width:100%; border-collapse:collapse; font-size:13px; } th { text-align:left; color:var(--muted); font-weight:600; border-bottom:1px solid var(--grid); padding:4px 5px; position:sticky; top:0; background:#fff; } td { padding:4px 5px; border-bottom:1px solid #F0F2F5; }
+  .feed { max-height: calc(100vh - 250px); overflow:auto; } tr.al { cursor:pointer; } tr.al:hover { background:#F3F7F8; } tr.sel { background:#E6F2F4; }
+  .chip { display:inline-block; border-radius:9px; padding:0 7px; font-size:11.5px; margin-right:3px; background:#F3F4F7; color:var(--ink); }
+  .badge { display:inline-block; border-radius:9px; padding:0 7px; font-size:12px; font-weight:700; color:#fff; }
+  .truth { display:none; } body.eval .truth { display:table-cell; } body.eval span.truth { display:inline; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  @media (max-width:1200px) { main { grid-template-columns:1fr; } .grid2 { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><div><h1>Real-time card fraud monitor</h1><div class="sub">Each payment is checked the moment it arrives: velocity, impossible travel, unusual amount, shared devices, plus a learned score. June 2026 replay of 150 Sparkov cardholders.</div></div>
+  <div class="ctl"><button class="primary" id="play">Play</button>
+    <select id="speed"><option value="600">10 min / s</option><option value="3600" selected>1 h / s</option><option value="21600">6 h / s</option><option value="86400">1 day / s</option></select>
+    <label class="sub"><input type="checkbox" id="evalmode"> Show labels</label>
+    <input id="url" value="ws://localhost:8765" size="18"><button id="connect">Connect</button><span class="sub" id="mode">Local replay</span></div></header>
+<main>
+  <div class="card"><h3>Alerts</h3><div class="feed"><table id="feed"><thead><tr><th>Time (ET)</th><th>Card</th><th>USD</th><th>Merchant</th><th>Why</th><th>Score</th><th class="truth">Label</th></tr></thead><tbody></tbody></table></div></div>
+  <div>
+    <div class="card"><div class="kpis" id="kpis"></div></div>
+    <div class="grid2">
+      <div class="card"><h3>Where payments happen</h3><div id="map" style="height:330px"></div><div class="sub">Grey: last 400 payments. Red: alerts. Lines: impossible-travel jumps.</div></div>
+      <div class="card"><h3 id="ltitle">Links of the selected card</h3><div id="links" style="height:330px"></div><div class="sub" id="lnote">Select an alert. Card (teal), devices (orange), other cards on those devices (red), merchants (grey).</div></div>
+    </div>
+    <div class="card"><h3>Selected alert</h3><div id="detail" class="sub">Select an alert.</div></div>
+  </div>
+</main>
+<script>/*MONITOR_JS*/</script>
+<script>
+const D = /*DATA*/null;
+const C = D.cols.reduce((o, k, i) => (o[k] = i, o), {});
+const EV = D.rows.map(r => ({ id: r[C.id], t: r[C.t], card: r[C.card], amt: r[C.amt], category: r[C.category], merchant: r[C.merchant], lat: r[C.lat], lon: r[C.lon], mlat: r[C.mlat], mlon: r[C.mlon], online: r[C.online], device: r[C.device], label: r[C.label] }));
+const THR = D.model.threshold;
+const RULE = { velocity: "Velocity", travel: "Impossible travel", amount: "Unusual amount", device: "Shared device" };
+let mon = new FM.Monitor(D.model), i = 0, clock = EV[0].t - 60, playing = false, alerts = [], recent = [], sel = null, ws = null, caught = 0, fraudSeen = 0;
+const cardTx = new Map(), devCards = new Map();
+const et = t => new Date((t - 5 * 3600) * 1000).toISOString().slice(5, 16).replace("T", " ");
+const col = s => s >= 0.8 ? "#B3412E" : s >= THR ? "#D9822B" : "#7C8597";
+function step(e, r) {
+  if (!cardTx.has(e.card)) cardTx.set(e.card, []);
+  cardTx.get(e.card).push(e);
+  if (e.device) { if (!devCards.has(e.device)) devCards.set(e.device, new Set()); devCards.get(e.device).add(e.card); }
+  recent.push(e); if (recent.length > 400) recent.shift();
+  if (e.label) fraudSeen++;
+  if (r.rules.length || r.score >= THR) { alerts.unshift({ e, r }); if (e.label) caught++; }
+}
+function advance(to) {
+  while (i < EV.length && EV[i].t <= to) { step(EV[i], mon.process(EV[i])); i++; }
+  clock = to;
+}
+function kpis() {
+  const items = [["Clock (ET)", et(clock)], ["Payments checked", i.toLocaleString("en-US")], ["Alerts", alerts.length.toLocaleString("en-US")],
+    ["Alerts per day", (alerts.length / Math.max(1 / 24, (clock - EV[0].t) / 86400)).toFixed(1)], [document.body.classList.contains("eval") ? "Fraud caught (label)" : "Cards alerted", document.body.classList.contains("eval") ? `${caught} / ${fraudSeen}` : new Set(alerts.map(a => a.e.card)).size]];
+  document.getElementById("kpis").innerHTML = items.map(([l, v], k) => `<div class="kpi"><div class="l">${l}</div><div class="v" id="k${k}">${v}</div></div>`).join("");
+}
+function feed() {
+  document.querySelector("#feed tbody").innerHTML = alerts.slice(0, 250).map((a, k) => `<tr class="al ${sel === a ? "sel" : ""}" data-k="${k}"><td>${et(a.e.t)}</td><td>${a.e.card}</td><td>${a.e.amt.toFixed(2)}</td><td>${a.e.merchant.slice(0, 22)}</td>
+    <td>${a.r.rules.map(x => `<span class="chip">${RULE[x]}</span>`).join("") || '<span class="chip">Score</span>'}</td><td><span class="badge" style="background:${col(a.r.score)}">${(a.r.score * 100).toFixed(0)}</span></td><td class="truth">${a.e.label ? "Fraud" : "Legit"}</td></tr>`).join("");
+  document.querySelectorAll("#feed tr.al").forEach(r => r.onclick = () => { sel = alerts[+r.dataset.k]; feed(); detail(); });
+}
+const font = { family: "Calibri, Carlito, Arial", size: 12 };
+function map() {
+  const al = alerts.slice(0, 150).map(a => a.e), jumps = alerts.slice(0, 150).filter(a => a.r.rules.includes("travel"));
+  const lx = [], ly = [];
+  jumps.forEach(a => { const tx = cardTx.get(a.e.card); const k = tx.indexOf(a.e); const prev = tx.slice(0, k).reverse().find(x => !x.online); if (prev) { lx.push(prev.mlon, a.e.mlon, null); ly.push(prev.mlat, a.e.mlat, null); } });
+  Plotly.react("map", [{ type: "scatter", x: recent.map(e => e.mlon), y: recent.map(e => e.mlat), mode: "markers", marker: { size: 4, color: "#9AA3B2", opacity: .6 }, hoverinfo: "skip", showlegend: false },
+    { type: "scatter", x: lx, y: ly, mode: "lines", line: { color: "#B3412E", width: 1.5 }, hoverinfo: "skip", showlegend: false },
+    { type: "scatter", x: al.map(e => e.mlon), y: al.map(e => e.mlat), mode: "markers", marker: { size: 7, color: "#B3412E" }, text: al.map(e => `${e.card} · $${e.amt.toFixed(2)} · ${e.merchant}`), hoverinfo: "text", showlegend: false }],
+    { xaxis: { range: [-125, -66], title: { text: "Longitude" }, gridcolor: "#E3E7EE" }, yaxis: { range: [24, 50], title: { text: "Latitude" }, gridcolor: "#E3E7EE", scaleanchor: "x", scaleratio: 1.3 }, margin: { l: 45, r: 5, t: 5, b: 35 }, font, plot_bgcolor: "#fff" }, { displayModeBar: false, responsive: true });
+}
+function links() {
+  if (!sel) { Plotly.react("links", [], { margin: { l: 0, r: 0, t: 0, b: 0 }, xaxis: { visible: false }, yaxis: { visible: false } }, { displayModeBar: false }); return; }
+  const card = sel.e.card, tx = cardTx.get(card).filter(x => x.t <= clock);
+  const devs = [...new Set(tx.filter(x => x.device).map(x => x.device))], mer = [...new Set(tx.slice(-8).map(x => x.merchant))];
+  const others = [...new Set(devs.flatMap(d => [...(devCards.get(d) || [])]))].filter(c => c !== card).slice(0, 12);
+  const N = [{ id: card, k: "card", x: 0, y: 0 }];
+  devs.forEach((d, j) => N.push({ id: d, k: "dev", x: Math.cos(j / Math.max(1, devs.length) * 6.28) * 1, y: Math.sin(j / Math.max(1, devs.length) * 6.28) * 1 }));
+  others.forEach((c, j) => N.push({ id: c, k: "other", x: Math.cos(j / Math.max(1, others.length) * 6.28 + .3) * 2, y: Math.sin(j / Math.max(1, others.length) * 6.28 + .3) * 2 }));
+  mer.forEach((m, j) => N.push({ id: m, k: "mer", x: -2.6 + j * 0.0, y: 1.6 - j * 0.45 }));
+  const pos = Object.fromEntries(N.map(n => [n.id, n])), ex = [], ey = [];
+  const edge = (a, b) => { ex.push(pos[a].x, pos[b].x, null); ey.push(pos[a].y, pos[b].y, null); };
+  devs.forEach(d => { edge(card, d); [...(devCards.get(d) || [])].forEach(c => { if (pos[c] && c !== card) edge(d, c); }); });
+  mer.forEach(m => edge(card, m));
+  const colr = { card: "#00798C", dev: "#D9822B", other: "#B3412E", mer: "#9AA3B2" };
+  Plotly.react("links", [{ x: ex, y: ey, mode: "lines", line: { color: "#C9CED8", width: 1 }, hoverinfo: "skip" },
+    { x: N.map(n => n.x), y: N.map(n => n.y), mode: "markers+text", text: N.map(n => n.k === "mer" ? n.id.slice(0, 18) : n.id), textposition: N.map(n => n.k === "mer" ? "middle left" : "top center"),
+      marker: { size: N.map(n => n.k === "card" ? 18 : 11), color: N.map(n => colr[n.k]) }, hoverinfo: "text", textfont: { size: 11 } }],
+    { showlegend: false, margin: { l: 5, r: 5, t: 5, b: 5 }, xaxis: { visible: false, range: [-4.2, 2.6] }, yaxis: { visible: false, range: [-2.5, 2.5] }, font }, { displayModeBar: false, responsive: true });
+  document.getElementById("ltitle").textContent = `Links of card ${card}`;
+  document.getElementById("lnote").textContent = `${devs.length} device(s); ${others.length} other card(s) used the same devices; last ${mer.length} merchants.`;
+}
+function detail() {
+  if (!sel) return;
+  const { e, r } = sel, m = D.model;
+  const contrib = FM.FEATURES.map((k, j) => [k, m.coef[j] * (r.f[k] - m.mean[j]) / m.sd[j]]).filter(x => x[1] > 0.15).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  document.getElementById("detail").innerHTML = `<b>${e.card}</b> paid <b>$${e.amt.toFixed(2)}</b> at ${e.merchant} (${e.category.replace("_", " ")}, ${e.online ? "online, device " + e.device : "in person"}) on ${et(e.t)} ET.
+    Score <b id="d_score">${(r.score * 100).toFixed(1)}</b> (alert at ${(THR * 100).toFixed(1)}). Rules: ${r.rules.map(x => RULE[x]).join(", ") || "none"}.${r.rules.includes("travel") ? ` Implied speed ${Math.round(r.speed).toLocaleString("en-US")} km/h.` : ""}
+    <br>Pushed the score up most: ${contrib.map(([k, v]) => `${k.replace("cat_", "category ")} (+${v.toFixed(2)})`).join(", ") || "nothing stands out"}.<span class="truth"> Label: ${e.label ? "fraud" : "legitimate"}.</span>`;
+  links();
+}
+function render() { kpis(); feed(); map(); }
+let last = null;
+function loop(ts) {
+  if (!playing) return;
+  if (last !== null) advance(Math.min(clock + (ts - last) / 1000 * +document.getElementById("speed").value, EV[EV.length - 1].t));
+  last = ts; render();
+  if (i >= EV.length) { playing = false; document.getElementById("play").textContent = "Restart"; return; }
+  requestAnimationFrame(loop);
+}
+document.getElementById("play").onclick = e => {
+  if (i >= EV.length) { mon = new FM.Monitor(D.model); i = 0; alerts = []; recent = []; caught = 0; fraudSeen = 0; cardTx.clear(); devCards.clear(); clock = EV[0].t - 60; sel = null; }
+  playing = !playing; e.target.textContent = playing ? "Pause" : "Play"; last = null; if (playing) requestAnimationFrame(loop);
+};
+document.getElementById("evalmode").onchange = e => { document.body.classList.toggle("eval", e.target.checked); render(); };
+document.getElementById("connect").onclick = () => {
+  if (ws) { ws.close(); return; }
+  try { ws = new WebSocket(document.getElementById("url").value); } catch (err) { ws = null; return; }
+  playing = false; document.getElementById("mode").textContent = "Connecting…";
+  ws.onopen = () => { document.getElementById("mode").textContent = "Live from server"; alerts = []; recent = []; i = 0; };
+  ws.onmessage = m => { const d = JSON.parse(m.data); clock = d.t; i = d.processed; (d.alerts || []).forEach(a => step(a.e, a.r)); (d.recent || []).forEach(e => { recent.push(e); if (recent.length > 400) recent.shift(); }); render(); };
+  ws.onclose = () => { ws = null; document.getElementById("mode").textContent = "Local replay"; };
+};
+window.__runAll = () => { advance(EV[EV.length - 1].t); render(); return { processed: i, alerts: alerts.length }; };
+window.__select = k => { sel = alerts[k]; feed(); detail(); return document.getElementById("d_score").textContent; };
+render();
+</script>
+</body>
+</html>
