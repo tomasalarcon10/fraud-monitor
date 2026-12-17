@@ -14,31 +14,31 @@ All numbers come from `outputs/metrics.json`.
 
 ## Results
 
-The data is 854,750 payments by 1,995 cardholders between January and June 2026, made with Sparkov, the generator behind Kaggle's "Credit Card Transactions Fraud Detection" dataset. 18,718 payments (2.19%) are fraudulent. The score is trained on January-April and every number below is measured on May-June: 341,704 payments, 5,871 of them fraudulent, over 61 days.
+The data is 854,750 payments by 1,995 cardholders between January and June 2026, made with Sparkov, the generator behind Kaggle's "Credit Card Transactions Fraud Detection" dataset. 18,718 payments (2.19%) are fraudulent. The score is trained on January-April and every number below is measured on May-June: 342,512 payments, 5,917 of them fraudulent, over 61 days.
 
 | Check | Fraud flagged (recall) | Alerts that are fraud (precision) | Alerts per day |
 |---|---|---|---|
-| Unusual amount (more than 4 standard deviations above the card's history and over $300) | 35.8% | 48.8% | 71 |
+| Unusual amount (more than 4 standard deviations above the card's history and over $300) | 35.7% | 48.9% | 71 |
 | Shared device (3+ cards in 24 h) | 2.9% | 100.0% | 3 |
 | Impossible travel (> 900 km/h, > 300 km) | 0.5% | 61.7% | 1 |
 | Velocity (4+ payments in 10 min or 6+ in 1 h) | 0.3% | 33.3% | 1 |
-| Any rule | 37.2% | 49.2% | 73 |
-| Learned score | 56.8% | 60.3% | 91 |
-| **Rules or score** | **64.6%** | **50.8%** | **123** |
+| Any rule | 37.0% | 49.2% | 73 |
+| Learned score | 62.2% | 69.0% | 87 |
+| **Rules or score** | **66.9%** | **53.5%** | **121** |
 
 1. **The learned score does most of the work.**
-   - It ranks fraud with ROC-AUC 0.90 and PR-AUC 0.62.
-   - At the threshold chosen on the training months, it flags 56.8% of fraudulent payments, against 37.2% for all four rules together.
-   - Rules and score together flag 64.6%, with half of the alerts being fraud. That is 123 alerts a day, and 10.9 false alerts per 1,000 legitimate payments.
+   - It ranks fraud with ROC-AUC 0.94 and PR-AUC 0.68.
+   - At the threshold chosen on the training months, it flags 62.2% of fraudulent payments, against 37.0% for all four rules together.
+   - Rules and score together flag 66.9%, with 53.5% of the alerts being fraud. That is 121 alerts a day, and 10.2 false alerts per 1,000 legitimate payments.
 2. **Cards are caught early.**
-   - 613 of 624 compromised cards in the test months are flagged at some point.
-   - 317 of them are flagged on their very first fraudulent payment, and the median card has no fraud pass before its first alert.
-   - $140,033 of $3,141,502 in fraud (4.5%) goes through before a card's first alert. After that alert, the bank can block the card.
+   - 617 of 624 compromised cards in the test months are flagged at some point.
+   - 326 of them are flagged on their very first fraudulent payment, and the median card has no fraud pass before its first alert.
+   - $123,597 of $3,154,945 in fraud (3.9%) goes through before a card's first alert. After that alert, the bank can block the card.
 3. **Velocity barely fires, and that is a finding about the data.** Sparkov spreads each fraud burst (about ten payments) over roughly two days, so "many payments in a few minutes" almost never happens. On real data with card-testing attacks, velocity is usually the first rule to fire.
 4. **Impossible travel fires once per cloned card, then on the owner's next purchase at home.**
    - After the first purchase in the distant city, the fraudster's later purchases in that city are close to the previous one, so they are not flagged.
    - The owner's next purchase at home is flagged too. It counts as a false alarm here, but it is still a useful signal that the card was cloned.
-5. **It runs in real time.** The monitor processes about 89,500 payments a second in pure Python. The median payment takes 7.8 µs and 99% take less than 23.4 µs (Linux, 2 CPUs, Python 3.13).
+5. **It runs in real time.** The monitor processes about 70,000 payments a second in pure Python. The median payment takes 9.3 µs and 99% take less than 27.8 µs (Linux, 2 CPUs, Python 3.13).
 
 ![Detection delay](outputs/charts/detection_delay.png)
 
@@ -54,6 +54,7 @@ The data is 854,750 payments by 1,995 cardholders between January and June 2026,
   - **Cloned cards.** For one in three compromised cards, the in-person fraudulent purchases are moved to a US metro more than 800 km from home.
 
   The shared-device and travel results measure these additions, which is why the shared-device rule reaches 100% precision. They show the rules work; they are not evidence of how often such fraud happens.
+- **Time.** Sparkov stores the cardholder's local clock time as if it were UTC, so hours are read directly from the timestamp, without a time-zone shift.
 - **Privacy.** Card numbers are replaced by `C0001`-style ids, and names, addresses and SSNs are dropped.
 
 ## How it works
@@ -66,7 +67,7 @@ The data is 854,750 payments by 1,995 cardholders between January and June 2026,
   - the merchant category.
 
   It then applies the four rules, computes the score, and only then updates the state.
-- **Score.** A logistic regression on those 26 features, standardized and trained on January-April. The alert threshold maximizes F1 on the training months. The coefficients are in `outputs/model.json`; the largest are the amount, distance from home and device sharing.
+- **Score.** A logistic regression on those 26 features, standardized and trained on January-April. The alert threshold maximizes F1 on the training months. The coefficients are in `outputs/model.json`; the largest are the amount, a night-time hour and distance from home.
 - **Pipeline (`src/server.py`).** It replays May-June in time order at a chosen speed (default: one simulated hour per second) through the monitor, and pushes alerts to every connected dashboard over WebSockets.
 - **Dashboard (`outputs/fraud_monitor.html`).** It replays June for 150 cardholders, either in the browser with `app/monitor.js` or live from the Python pipeline. It shows:
   - the alert feed, with the reasons for each alert and its score;
@@ -88,8 +89,8 @@ The data is 854,750 payments by 1,995 cardholders between January and June 2026,
   - the WebSocket pipeline pushes alerts to a connected client;
   - the README's numbers match `metrics.json`.
 - **`tests/parity_test.js` (Node and Playwright):**
-  - `app/monitor.js` reproduces the Python monitor on all 14,771 payments of the dashboard sample: identical rules, scores within 4e-16 and features within 9e-16.
-  - The built page in Chromium raises the same 460 alerts as Python, with no page errors.
+  - `app/monitor.js` reproduces the Python monitor on all 13,491 payments of the dashboard sample: identical rules, scores within 3e-16 and features within 9e-16.
+  - The built page in Chromium raises the same 440 alerts as Python, with no page errors.
 
 ## Limitations
 

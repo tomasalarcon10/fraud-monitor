@@ -32,7 +32,7 @@
         dq.push([t, card]);
         devCards = new Set(dq.map(x => x[1])).size;
       }
-      const hour = (((Math.floor(t / 3600) - 5) % 24) + 24) % 24;
+      const hour = Math.floor(t / 3600) % 24;
       const gap = s.last_t !== null ? (t - s.last_t) / 60 : 10080.0;
       const f = { log_amt: Math.log1p(amt), amt_z: Math.max(-5.0, Math.min(20.0, z)), n10m: Math.log1p(n10), n1h: Math.log1p(n1h), n24h: Math.log1p(n24),
         dist_home: Math.log1p(distHome), speed: Math.log1p(Math.min(speed, 5000.0)), night: (hour >= 22 || hour < 4) ? 1 : 0, online: e.online ? 1 : 0,

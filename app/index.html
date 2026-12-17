@@ -33,7 +33,7 @@
     <label class="sub"><input type="checkbox" id="evalmode"> Show labels</label>
     <input id="url" value="ws://localhost:8765" size="18"><button id="connect">Connect</button><span class="sub" id="mode">Local replay</span></div></header>
 <main>
-  <div class="card"><h3>Alerts</h3><div class="feed"><table id="feed"><thead><tr><th>Time (ET)</th><th>Card</th><th>USD</th><th>Merchant</th><th>Why</th><th>Score</th><th class="truth">Label</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card"><h3>Alerts</h3><div class="feed"><table id="feed"><thead><tr><th>Time (local)</th><th>Card</th><th>USD</th><th>Merchant</th><th>Why</th><th>Score</th><th class="truth">Label</th></tr></thead><tbody></tbody></table></div></div>
   <div>
     <div class="card"><div class="kpis" id="kpis"></div></div>
     <div class="grid2">
@@ -52,7 +52,7 @@ const THR = D.model.threshold;
 const RULE = { velocity: "Velocity", travel: "Impossible travel", amount: "Unusual amount", device: "Shared device" };
 let mon = new FM.Monitor(D.model), i = 0, clock = EV[0].t - 60, playing = false, alerts = [], recent = [], sel = null, ws = null, caught = 0, fraudSeen = 0;
 const cardTx = new Map(), devCards = new Map();
-const et = t => new Date((t - 5 * 3600) * 1000).toISOString().slice(5, 16).replace("T", " ");
+const et = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " ");
 const col = s => s >= 0.8 ? "#B3412E" : s >= THR ? "#D9822B" : "#7C8597";
 function step(e, r) {
   if (!cardTx.has(e.card)) cardTx.set(e.card, []);
@@ -67,7 +67,7 @@ function advance(to) {
   clock = to;
 }
 function kpis() {
-  const items = [["Clock (ET)", et(clock)], ["Payments checked", i.toLocaleString("en-US")], ["Alerts", alerts.length.toLocaleString("en-US")],
+  const items = [["Clock (local)", et(clock)], ["Payments checked", i.toLocaleString("en-US")], ["Alerts", alerts.length.toLocaleString("en-US")],
     ["Alerts per day", (alerts.length / Math.max(1 / 24, (clock - EV[0].t) / 86400)).toFixed(1)], [document.body.classList.contains("eval") ? "Fraud caught (label)" : "Cards alerted", document.body.classList.contains("eval") ? `${caught} / ${fraudSeen}` : new Set(alerts.map(a => a.e.card)).size]];
   document.getElementById("kpis").innerHTML = items.map(([l, v], k) => `<div class="kpi"><div class="l">${l}</div><div class="v" id="k${k}">${v}</div></div>`).join("");
 }
@@ -111,7 +111,7 @@ function detail() {
   if (!sel) return;
   const { e, r } = sel, m = D.model;
   const contrib = FM.FEATURES.map((k, j) => [k, m.coef[j] * (r.f[k] - m.mean[j]) / m.sd[j]]).filter(x => x[1] > 0.15).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  document.getElementById("detail").innerHTML = `<b>${e.card}</b> paid <b>$${e.amt.toFixed(2)}</b> at ${e.merchant} (${e.category.replace("_", " ")}, ${e.online ? "online, device " + e.device : "in person"}) on ${et(e.t)} ET.
+  document.getElementById("detail").innerHTML = `<b>${e.card}</b> paid <b>$${e.amt.toFixed(2)}</b> at ${e.merchant} (${e.category.replace("_", " ")}, ${e.online ? "online, device " + e.device : "in person"}) on ${et(e.t)} (local time).
     Score <b id="d_score">${(r.score * 100).toFixed(1)}</b> (alert at ${(THR * 100).toFixed(1)}). Rules: ${r.rules.map(x => RULE[x]).join(", ") || "none"}.${r.rules.includes("travel") ? ` Implied speed ${Math.round(r.speed).toLocaleString("en-US")} km/h.` : ""}
     <br>Pushed the score up most: ${contrib.map(([k, v]) => `${k.replace("cat_", "category ")} (+${v.toFixed(2)})`).join(", ") || "nothing stands out"}.<span class="truth"> Label: ${e.label ? "fraud" : "legitimate"}.</span>`;
   links();

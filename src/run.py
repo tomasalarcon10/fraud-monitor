@@ -16,7 +16,7 @@ from stream import FEATURES, RULES, Monitor, events  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs"
-SPLIT = 1777608000  # 2026-05-01 00:00 US Eastern (UTC-4) -> train before, test after
+SPLIT = 1777593600  # 2026-05-01 00:00 local -> train before, test after
 
 
 def load():

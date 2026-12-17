@@ -11,7 +11,7 @@ from stream import Monitor, events  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs"
-JUNE = 1780286400  # 2026-06-01 00:00 US Eastern (UTC-4)
+JUNE = 1780272000  # 2026-06-01 00:00 local (Sparkov stores local clock time as if it were UTC)
 
 
 def sample(df, n=150, seed=5):

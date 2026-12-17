@@ -55,7 +55,7 @@ class Pipeline:
 
 async def main(port, speed):
     df = pd.read_csv(ROOT / "data" / "stream.csv.gz", keep_default_na=False, dtype={"device": str})
-    df = df[df.unix_time >= 1777608000]
+    df = df[df.unix_time >= 1777593600]
     model = json.loads((ROOT / "outputs" / "model.json").read_text())
     p = Pipeline(df, model)
     async with websockets.serve(p.serve, "localhost", port):

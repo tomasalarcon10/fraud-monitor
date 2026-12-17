@@ -56,7 +56,7 @@ class Monitor:
                 dq.popleft()
             dq.append((t, card))
             dev_cards = len({c for _, c in dq})
-        hour = (t // 3600 - 5) % 24  # US Eastern standard time, as a fixed offset
+        hour = (t // 3600) % 24  # Sparkov stores local clock time as if it were UTC
         gap = (t - s["last_t"]) / 60 if s["last_t"] is not None else 10080.0
         f = {"log_amt": math.log1p(amt), "amt_z": max(-5.0, min(20.0, z)), "n10m": math.log1p(n10), "n1h": math.log1p(n1h), "n24h": math.log1p(n24),
              "dist_home": math.log1p(dist_home), "speed": math.log1p(min(speed, 5000.0)), "night": int(hour >= 22 or hour < 4), "online": int(e["online"]),
